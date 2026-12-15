@@ -147,7 +147,7 @@ def test_coerce_int_rejects(value, kind):
 @pytest.mark.parametrize(
     'bad_config,getter,expected',
     [
-        ({'logging': {'log_file': {'file_path': 12345}}}, lambda c: c.logging.log_file.file_path, '12345'),
+        ({'logging': {'log_file': {'file_path': 12345}}}, lambda c: c.logging.log_file.file_path.value, '12345'),
         ({'reporting': {'cert_file': 12345}}, lambda c: c.reporting.cert_file.value, '12345'),
         ({'reporting': {'metric_endpoint': 12345}}, lambda c: c.reporting.metric_endpoint.value, '12345'),
         ({'data_capture': {'sse': {'enabled': 1}}}, lambda c: c.data_capture.sse.enabled.value, True),
