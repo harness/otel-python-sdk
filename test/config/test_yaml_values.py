@@ -114,3 +114,64 @@ def test_uncoercible_values_fall_back_to_defaults(tmp_path, monkeypatch, bad_con
 def test_normalize_logs_field_path(caplog):
     result = normalize_config_dict({'gen_ai': {'enabled': 'hello'}}, {'gen_ai': {'enabled': False}})
     assert result == {'gen_ai': {'enabled': False}}
+
+
+# DC-4188: coercion of keys that exist only in the config proto.
+@pytest.mark.parametrize(
+    'value,kind,expected',
+    [
+        ('8080', 'int32', 8080), (' 8080 ', 'int32', 8080), ('+5', 'int32', 5),
+        ('-5', 'int32', -5), (8080.0, 'int32', 8080), ('8080.0', 'int32', 8080),
+        ('1e3', 'int32', 1000), (2**31, 'int64', 2**31),
+    ],
+)
+def test_coerce_int(value, kind, expected):
+    from harness_sdk.config.yaml_values import coerce_int
+    assert coerce_int(value, kind) == expected
+
+
+@pytest.mark.parametrize(
+    'value,kind',
+    [
+        (True, 'int32'), (False, 'int32'), (8080.5, 'int32'), ('8080.5', 'int32'),
+        ('abc', 'int32'), ('0x10', 'int32'), ('', 'int32'), (float('nan'), 'int32'),
+        ([1], 'int32'), (2**31, 'int32'), (-1, 'uint32'),
+    ],
+)
+def test_coerce_int_rejects(value, kind):
+    from harness_sdk.config.yaml_values import coerce_int
+    with pytest.raises(ValueError):
+        coerce_int(value, kind)
+
+
+@pytest.mark.parametrize(
+    'bad_config,getter,expected',
+    [
+        ({'logging': {'log_file': {'file_path': 12345}}}, lambda c: c.logging.log_file.file_path, '12345'),
+        ({'reporting': {'cert_file': 12345}}, lambda c: c.reporting.cert_file.value, '12345'),
+        ({'reporting': {'metric_endpoint': 12345}}, lambda c: c.reporting.metric_endpoint.value, '12345'),
+        ({'data_capture': {'sse': {'enabled': 1}}}, lambda c: c.data_capture.sse.enabled.value, True),
+        ({'reporting': {'enable_grpc_loadbalancing': 1}}, lambda c: c.reporting.enable_grpc_loadbalancing.value, True),
+        ({'data_capture': {'body_max_size_bytes': ' 8080 '}}, lambda c: c.data_capture.body_max_size_bytes.value, 8080),
+        ({'service_name': 123}, lambda c: c.service_name.value, '123'),
+        ({'gen_ai': {'enabled': 1}}, lambda c: c.gen_ai.enabled.value, True),
+    ],
+)
+def test_proto_only_keys_are_coerced(tmp_path, monkeypatch, bad_config, getter, expected):
+    import yaml
+    reset()
+    cfg = tmp_path / 'config.yaml'
+    cfg.write_text(yaml.safe_dump(bad_config))
+    monkeypatch.setenv('HA_CONFIG_FILE', str(cfg))
+    assert getter(build_config()[0]) == expected
+    reset()
+
+
+def test_proto_only_uncoercible_value_is_ignored(tmp_path, monkeypatch):
+    import yaml
+    reset()
+    cfg = tmp_path / 'config.yaml'
+    cfg.write_text(yaml.safe_dump({'data_capture': {'sse': {'enabled': 'maybe'}}}))
+    monkeypatch.setenv('HA_CONFIG_FILE', str(cfg))
+    assert build_config()[0].data_capture.sse.enabled.value is False
+    reset()

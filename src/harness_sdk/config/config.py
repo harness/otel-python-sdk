@@ -102,7 +102,7 @@ def build_config():
     if file_dict is not None:
         merge_config(config_dict, _filter_sdk_config(file_dict))
 
-    normalize_config_dict(config_dict, DEFAULT)
+    normalize_config_dict(config_dict, DEFAULT, descriptor=config_pb2.AgentConfig.DESCRIPTOR)
 
     plugins_config = config_dict.pop('plugins', {})
     gen_ai_config = config_dict.get('gen_ai', {})
