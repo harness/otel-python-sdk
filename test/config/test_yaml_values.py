@@ -88,3 +88,29 @@ def test_build_config_gen_ai_bool_coercion(tmp_path, yaml_text, field, expected)
     agent_config, *_ = build_config()
     assert getattr(agent_config.gen_ai, field).value is expected
     reset()
+
+
+@pytest.mark.parametrize(
+    'bad_config',
+    [
+        {'gen_ai': {'enabled': 'hello'}},
+        {'gen_ai': 'hello'},
+        {'logging': 'hello'},
+        {'enabled': 'hello'},
+    ],
+)
+def test_uncoercible_values_fall_back_to_defaults(tmp_path, monkeypatch, bad_config):
+    import yaml
+    reset()
+    cfg = tmp_path / 'config.yaml'
+    cfg.write_text(yaml.safe_dump(bad_config))
+    monkeypatch.setenv('HA_CONFIG_FILE', str(cfg))
+    agent_config = build_config()[0]
+    assert agent_config.enabled.value is True
+    assert agent_config.gen_ai.enabled.value is False
+    reset()
+
+
+def test_normalize_logs_field_path(caplog):
+    result = normalize_config_dict({'gen_ai': {'enabled': 'hello'}}, {'gen_ai': {'enabled': False}})
+    assert result == {'gen_ai': {'enabled': False}}

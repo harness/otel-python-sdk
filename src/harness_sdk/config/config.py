@@ -83,6 +83,12 @@ class Config:  # pylint:disable=R0903
 def merge_config(base_config, overriding_config):
     for key in overriding_config:
         if key in base_config and isinstance(base_config[key], dict):
+            if not isinstance(overriding_config[key], dict):
+                logger.warning(
+                    "Invalid config value for '%s': expected a mapping, got %s; using default",
+                    key, type(overriding_config[key]).__name__,
+                )
+                continue
             base_config[key] = merge_config(base_config[key], overriding_config[key])
         else:
             base_config[key] = overriding_config[key]
@@ -130,7 +136,14 @@ def build_config():
         reporting_encoding = normalize_reporting_dict(config_dict['reporting'])
 
     json_string = json.dumps(config_dict)
-    json_format.Parse(json_string, agent_config, ignore_unknown_fields=True)
+    try:
+        json_format.Parse(json_string, agent_config, ignore_unknown_fields=True)
+    except json_format.ParseError as exc:
+        logger.error("Invalid agent config (%s); falling back to defaults", exc)
+        agent_config = config_pb2.AgentConfig()
+        json_format.Parse(
+            json.dumps(_default_proto_dict()), agent_config, ignore_unknown_fields=True
+        )
 
     agent_config, reporting_encoding = overwrite_with_environment(
         agent_config, reporting_encoding
@@ -144,6 +157,13 @@ def build_config():
         enabled_ai_frameworks,
         reporting_encoding,
     )
+
+
+def _default_proto_dict():
+    defaults = copy.deepcopy(DEFAULT)
+    defaults.pop('plugins', None)
+    defaults.get('gen_ai', {}).pop('enabled_frameworks', None)
+    return defaults
 
 
 def read_from_file():
