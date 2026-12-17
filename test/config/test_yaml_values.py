@@ -111,9 +111,81 @@ def test_uncoercible_values_fall_back_to_defaults(tmp_path, monkeypatch, bad_con
     reset()
 
 
+@pytest.fixture
+def caplog(caplog):
+    # harness_sdk loggers set propagate=False, so attach caplog's handler directly.
+    from harness_sdk.config import yaml_values
+    yaml_values.logger.addHandler(caplog.handler)
+    yield caplog
+    yaml_values.logger.removeHandler(caplog.handler)
+
+
 def test_normalize_logs_field_path(caplog):
+    caplog.set_level('WARNING')
     result = normalize_config_dict({'gen_ai': {'enabled': 'hello'}}, {'gen_ai': {'enabled': False}})
     assert result == {'gen_ai': {'enabled': False}}
+    assert 'gen_ai.enabled' in caplog.text
+
+
+def test_warning_does_not_log_raw_value(caplog):
+    caplog.set_level('WARNING')
+    normalize_config_dict({'gen_ai': {'enabled': 'sk-SECRET'}}, {'gen_ai': {'enabled': False}})
+    assert 'sk-SECRET' not in caplog.text
+    assert 'str' in caplog.text
+
+
+def test_huge_exponent_is_rejected_quickly():
+    from harness_sdk.config.yaml_values import coerce_int
+    with pytest.raises(ValueError):
+        coerce_int('1e999999999', 'int64')
+
+
+@pytest.mark.parametrize(
+    'bad_config',
+    [
+        {'reporting': {'endpoint': ['a']}},
+        {'data_capture': {'sse': 'hello'}},
+        {'data_capture': {'sse': ['x']}},
+    ],
+)
+def test_bad_proto_only_shapes_keep_other_settings(tmp_path, monkeypatch, bad_config):
+    import yaml
+    reset()
+    bad_config['service_name'] = 'mine'
+    cfg = tmp_path / 'config.yaml'
+    cfg.write_text(yaml.safe_dump(bad_config))
+    monkeypatch.setenv('HA_CONFIG_FILE', str(cfg))
+    assert build_config()[0].service_name.value == 'mine'
+    reset()
+
+
+def test_yaml_date_does_not_break_boot(tmp_path, monkeypatch):
+    reset()
+    cfg = tmp_path / 'config.yaml'
+    cfg.write_text('service_name: 2026-01-01\n')
+    monkeypatch.setenv('HA_CONFIG_FILE', str(cfg))
+    assert build_config()[0].service_name.value == '2026-01-01'
+    reset()
+
+
+def test_parse_failure_falls_back_to_defaults(tmp_path, monkeypatch):
+    from google.protobuf import json_format
+    from harness_sdk.config import config as config_module
+    reset()
+    real_parse = json_format.Parse
+    calls = []
+
+    def flaky_parse(text, message, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise json_format.ParseError('boom')
+        return real_parse(text, message, **kwargs)
+
+    monkeypatch.setattr(config_module.json_format, 'Parse', flaky_parse)
+    agent_config, _, _, _, _, encoding = build_config()
+    assert agent_config.service_name.value == 'otel-sdk'
+    assert encoding == 'proto'
+    reset()
 
 
 # DC-4188: coercion of keys that exist only in the config proto.

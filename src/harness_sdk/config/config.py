@@ -135,15 +135,15 @@ def build_config():
     if 'reporting' in config_dict:
         reporting_encoding = normalize_reporting_dict(config_dict['reporting'])
 
-    json_string = json.dumps(config_dict)
+    json_string = json.dumps(config_dict, default=str)
     try:
         json_format.Parse(json_string, agent_config, ignore_unknown_fields=True)
     except json_format.ParseError as exc:
         logger.error("Invalid agent config (%s); falling back to defaults", exc)
         agent_config = config_pb2.AgentConfig()
-        json_format.Parse(
-            json.dumps(_default_proto_dict()), agent_config, ignore_unknown_fields=True
-        )
+        defaults = _default_proto_dict()
+        reporting_encoding = normalize_reporting_dict(defaults['reporting'])
+        json_format.Parse(json.dumps(defaults), agent_config, ignore_unknown_fields=True)
 
     agent_config, reporting_encoding = overwrite_with_environment(
         agent_config, reporting_encoding

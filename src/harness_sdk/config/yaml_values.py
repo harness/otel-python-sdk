@@ -1,5 +1,6 @@
 """Coerce YAML-loaded values to protobuf-compatible JSON types."""
 import copy
+import datetime
 import decimal
 
 from google.protobuf.descriptor import FieldDescriptor
@@ -23,7 +24,7 @@ def coerce_bool(value):
             return True
         if normalized in _FALSE_STRINGS:
             return False
-    raise ValueError(f'cannot coerce {value!r} to bool')
+    raise ValueError(f'cannot coerce a {type(value).__name__} value to bool')
 
 
 def coerce_string(value):
@@ -67,7 +68,7 @@ _SCALAR_KINDS = {
 def coerce_int(value, kind='int64'):
     """Coerce ints, whole floats and numeric strings; raise ValueError otherwise."""
     low, high = _INT_RANGES[kind]
-    error = ValueError(f'cannot coerce {value!r} to {kind}')
+    error = ValueError(f'cannot coerce a {type(value).__name__} value to {kind}')
     if isinstance(value, bool):
         raise error
     if isinstance(value, int):
@@ -78,6 +79,9 @@ def coerce_int(value, kind='int64'):
         except decimal.InvalidOperation:
             raise error from None
         if not number.is_finite() or number != number.to_integral_value():
+            raise error
+        # Bound-check before int(): int(Decimal('1e999999999')) would hang.
+        if not low <= number <= high:
             raise error
         result = int(number)
     else:
@@ -132,6 +136,10 @@ def _coerce_scalar(value, kind):
     if kind == 'bool':
         return coerce_bool(value)
     if kind == 'string':
+        if isinstance(value, datetime.date):  # YAML parses bare dates
+            return str(value)
+        if not isinstance(value, (str, int, float)):
+            raise ValueError(f'cannot coerce a {type(value).__name__} value to string')
         return coerce_string(value)
     return coerce_int(value, kind)
 
@@ -156,6 +164,7 @@ def normalize_config_dict(config_dict, template, path='', descriptor=None):
         if kind is None and has_template and sub_descriptor is None:
             kind = _template_kind(template_value)
         elif has_template and kind == 'int64' and isinstance(template_value, bool):
+            # bool is a subclass of int; never let an int-typed fallback win over a bool default.
             kind = 'bool'
         is_section = isinstance(template_value, dict) or sub_descriptor is not None
         if kind is None and not is_section:
@@ -167,7 +176,7 @@ def normalize_config_dict(config_dict, template, path='', descriptor=None):
                     normalize_config_dict(
                         value, template_value, field_path, sub_descriptor
                     )
-                elif isinstance(template_value, dict):
+                else:
                     raise ValueError(f'expected a mapping, got {type(value).__name__}')
             else:
                 config_dict[key] = _coerce_scalar(value, kind)
