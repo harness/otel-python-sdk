@@ -83,6 +83,12 @@ class Config:  # pylint:disable=R0903
 def merge_config(base_config, overriding_config):
     for key in overriding_config:
         if key in base_config and isinstance(base_config[key], dict):
+            if not isinstance(overriding_config[key], dict):
+                logger.warning(
+                    "Invalid config value for '%s': expected a mapping, got %s; using default",
+                    key, type(overriding_config[key]).__name__,
+                )
+                continue
             base_config[key] = merge_config(base_config[key], overriding_config[key])
         else:
             base_config[key] = overriding_config[key]
@@ -96,7 +102,7 @@ def build_config():
     if file_dict is not None:
         merge_config(config_dict, _filter_sdk_config(file_dict))
 
-    normalize_config_dict(config_dict, DEFAULT)
+    normalize_config_dict(config_dict, DEFAULT, descriptor=config_pb2.AgentConfig.DESCRIPTOR)
 
     plugins_config = config_dict.pop('plugins', {})
     gen_ai_config = config_dict.get('gen_ai', {})
@@ -129,8 +135,15 @@ def build_config():
     if 'reporting' in config_dict:
         reporting_encoding = normalize_reporting_dict(config_dict['reporting'])
 
-    json_string = json.dumps(config_dict)
-    json_format.Parse(json_string, agent_config, ignore_unknown_fields=True)
+    json_string = json.dumps(config_dict, default=str)
+    try:
+        json_format.Parse(json_string, agent_config, ignore_unknown_fields=True)
+    except json_format.ParseError as exc:
+        logger.error("Invalid agent config (%s); falling back to defaults", exc)
+        agent_config = config_pb2.AgentConfig()
+        defaults = _default_proto_dict()
+        reporting_encoding = normalize_reporting_dict(defaults['reporting'])
+        json_format.Parse(json.dumps(defaults), agent_config, ignore_unknown_fields=True)
 
     agent_config, reporting_encoding = overwrite_with_environment(
         agent_config, reporting_encoding
@@ -144,6 +157,13 @@ def build_config():
         enabled_ai_frameworks,
         reporting_encoding,
     )
+
+
+def _default_proto_dict():
+    defaults = copy.deepcopy(DEFAULT)
+    defaults.pop('plugins', None)
+    defaults.get('gen_ai', {}).pop('enabled_frameworks', None)
+    return defaults
 
 
 def read_from_file():
